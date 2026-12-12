@@ -29,6 +29,10 @@ class Settings(BaseSettings):
     hallucination_threshold: float = 0.7
 
     api_key: str = ""
+    # Separate from api_key on purpose: least-privilege — the Prometheus
+    # scraper only needs read access to /metrics, not the ability to call
+    # /ingest or /query.
+    metrics_api_key: str = ""
 
 
 @lru_cache

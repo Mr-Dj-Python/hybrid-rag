@@ -10,11 +10,11 @@ from hybrid_rag.observability.live_eval import maybe_sample_faithfulness
 from hybrid_rag.observability.metrics import instrument_app
 from hybrid_rag.observability.tracing import get_langfuse_client, start_root_span
 from hybrid_rag.retrieval.retriever import retrieve
-from hybrid_rag.security.auth import AuthContext, get_auth_context
+from hybrid_rag.security.auth import AuthContext, get_auth_context, verify_metrics_token
 from hybrid_rag.security.prompt_guard import build_prompt
 
 app = FastAPI(title="Hybrid RAG")
-instrument_app(app)
+instrument_app(app, dependencies=[Depends(verify_metrics_token)])
 
 
 @app.post("/ingest", response_model=IngestResponse)

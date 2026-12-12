@@ -1,3 +1,6 @@
+from collections.abc import Sequence
+from typing import Any
+
 from prometheus_client import Counter, Histogram
 from prometheus_fastapi_instrumentator import Instrumentator
 from starlette.applications import Starlette
@@ -36,7 +39,13 @@ prompt_injection_flagged_total = Counter(
 auth_failure_total = Counter("auth_failure_total", "Rejected requests", ["reason"])  # reason=missing_key|invalid_key
 
 
-def instrument_app(app: Starlette) -> None:
+def instrument_app(app: Starlette, dependencies: Sequence[Any] = ()) -> None:
     """Adds free per-route request-count/latency histograms (instrumentator)
-    plus exposes every metric above at GET /metrics."""
-    Instrumentator().instrument(app).expose(app)
+    plus exposes every metric above at GET /metrics.
+
+    `dependencies` (e.g. [Depends(verify_metrics_token)]) gates that endpoint —
+    passed in by the caller rather than imported here, since security.auth
+    already imports this module (for auth_failure_total) and importing it
+    back would be circular.
+    """
+    Instrumentator().instrument(app).expose(app, dependencies=list(dependencies))

@@ -9,3 +9,9 @@ scrape_configs:
     # DNS name for the host machine, so this works without an app service.
     static_configs:
       - targets: ["host.docker.internal:8000"]
+    # /metrics requires its own bearer token (security/auth.py,
+    # verify_metrics_token) — this must match METRICS_API_KEY in .env.
+    # Placeholder value here matches .env.example's dev default; update both
+    # together for any non-local deployment.
+    authorization:
+      credentials: dev-metrics-key-changeme
