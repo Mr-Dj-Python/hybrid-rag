@@ -51,8 +51,8 @@ async def fuse(
         scores = await asyncio.to_thread(_rerank_sync, question, merged)
         ranked = sorted(zip(merged, scores), key=lambda pair: pair[1], reverse=True)
         return [candidate for candidate, _ in ranked[:top_k]]
-    except Exception:
+    except Exception as exc:
         # Reranker failed to load/score — degrade to RRF order rather than
         # failing the request outright (degraded relevance beats a 500).
-        mark_degraded("reranker")
+        mark_degraded("reranker", reason=type(exc).__name__)
         return merged[:top_k]

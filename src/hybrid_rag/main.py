@@ -1,17 +1,20 @@
 import uuid
 
-from fastapi import Depends, FastAPI
+from fastapi import BackgroundTasks, Depends, FastAPI
 
 from hybrid_rag.caching.semantic_cache import current_versions, get_cached_answer, store_answer
 from hybrid_rag.ingestion.pipeline import run_ingestion
 from hybrid_rag.llm import generate
 from hybrid_rag.models import IngestResponse, QueryRequest, QueryResponse, SourceChunk
+from hybrid_rag.observability.live_eval import maybe_sample_faithfulness
+from hybrid_rag.observability.metrics import instrument_app
 from hybrid_rag.observability.tracing import get_langfuse_client, start_root_span
 from hybrid_rag.retrieval.retriever import retrieve
 from hybrid_rag.security.auth import AuthContext, get_auth_context
 from hybrid_rag.security.prompt_guard import build_prompt
 
 app = FastAPI(title="Hybrid RAG")
+instrument_app(app)
 
 
 @app.post("/ingest", response_model=IngestResponse)
@@ -23,6 +26,7 @@ async def ingest(auth: AuthContext = Depends(get_auth_context)) -> IngestRespons
 @app.post("/query", response_model=QueryResponse)
 async def query(
     request: QueryRequest,
+    background_tasks: BackgroundTasks,
     auth: AuthContext = Depends(get_auth_context),
 ) -> QueryResponse:
     session_id = request.session_id or str(uuid.uuid4())
@@ -67,6 +71,11 @@ async def query(
         if not degraded_mode and not injection_flagged:
             doc_versions = await current_versions({source["doc_id"] for source in sources})
             await store_answer(request.question, answer, sources, doc_versions, auth.allowed_scopes)
+
+    # Scheduled after the trace above is already closed and the response is
+    # about to be returned — never adds user-facing latency (see
+    # observability/live_eval.py for the sampling-rate and scope rationale).
+    background_tasks.add_task(maybe_sample_faithfulness, trace_id, request.question, answer, contexts)
 
     return QueryResponse(
         answer=answer,

@@ -6,6 +6,7 @@ from qdrant_client.models import SparseVector
 
 from hybrid_rag.caching.keys import chunk_key, chunkset_key
 from hybrid_rag.config import get_settings
+from hybrid_rag.observability.metrics import cache_hit_total
 
 
 @lru_cache
@@ -29,6 +30,7 @@ async def get_cached_embeddings(
     if cached["source_doc_version"] != source_doc_version:
         return None
     sparse = SparseVector(indices=cached["sparse_indices"], values=cached["sparse_values"])
+    cache_hit_total.labels(layer="kv").inc()
     return cached["dense_vector"], sparse
 
 

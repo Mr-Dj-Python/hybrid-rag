@@ -1,0 +1,11 @@
+global:
+  scrape_interval: 15s
+
+scrape_configs:
+  - job_name: hybrid-rag-app
+    # The app runs on the host via `uv run uvicorn` during local dev (not yet
+    # containerized — that lands in M6 alongside the Dockerfile the nightly
+    # CI stack needs). host.docker.internal is Docker Desktop's standing
+    # DNS name for the host machine, so this works without an app service.
+    static_configs:
+      - targets: ["host.docker.internal:8000"]

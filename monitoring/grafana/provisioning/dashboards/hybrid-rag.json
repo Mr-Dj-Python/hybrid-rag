@@ -1,0 +1,158 @@
+{
+  "title": "Hybrid RAG",
+  "uid": "hybrid-rag",
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "30s",
+  "time": { "from": "now-6h", "to": "now" },
+  "panels": [
+    {
+      "id": 1,
+      "title": "Request latency by route (p50/p95/p99)",
+      "type": "timeseries",
+      "gridPos": { "x": 0, "y": 0, "w": 8, "h": 8 },
+      "datasource": { "type": "prometheus" },
+      "fieldConfig": { "defaults": { "unit": "s" }, "overrides": [] },
+      "targets": [
+        { "expr": "histogram_quantile(0.50, sum(rate(http_request_duration_seconds_bucket[5m])) by (le, handler))", "legendFormat": "p50 {{handler}}" },
+        { "expr": "histogram_quantile(0.95, sum(rate(http_request_duration_seconds_bucket[5m])) by (le, handler))", "legendFormat": "p95 {{handler}}" },
+        { "expr": "histogram_quantile(0.99, sum(rate(http_request_duration_seconds_bucket[5m])) by (le, handler))", "legendFormat": "p99 {{handler}}" }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Cost per hour by model",
+      "type": "timeseries",
+      "gridPos": { "x": 8, "y": 0, "w": 8, "h": 8 },
+      "datasource": { "type": "prometheus" },
+      "fieldConfig": { "defaults": { "unit": "currencyUSD" }, "overrides": [] },
+      "targets": [
+        { "expr": "sum(rate(cost_usd_total[1h]) * 3600) by (model)", "legendFormat": "{{model}}" }
+      ]
+    },
+    {
+      "id": 3,
+      "title": "LLM token volume — input vs output",
+      "type": "timeseries",
+      "gridPos": { "x": 16, "y": 0, "w": 8, "h": 8 },
+      "datasource": { "type": "prometheus" },
+      "targets": [
+        { "expr": "sum(rate(llm_input_tokens_total[5m]))", "legendFormat": "input tokens/s" },
+        { "expr": "sum(rate(llm_output_tokens_total[5m]))", "legendFormat": "output tokens/s" }
+      ]
+    },
+    {
+      "id": 4,
+      "title": "Prompt-cache tokens — read vs write",
+      "type": "timeseries",
+      "gridPos": { "x": 0, "y": 8, "w": 8, "h": 8 },
+      "datasource": { "type": "prometheus" },
+      "targets": [
+        { "expr": "sum(rate(llm_cache_read_tokens_total[5m]))", "legendFormat": "cache read tokens/s" },
+        { "expr": "sum(rate(llm_cache_write_tokens_total[5m]))", "legendFormat": "cache write tokens/s" }
+      ]
+    },
+    {
+      "id": 5,
+      "title": "Cache hit rate by layer",
+      "type": "timeseries",
+      "gridPos": { "x": 8, "y": 8, "w": 8, "h": 8 },
+      "datasource": { "type": "prometheus" },
+      "fieldConfig": { "defaults": { "unit": "reqps" }, "overrides": [] },
+      "targets": [
+        { "expr": "sum(rate(cache_hit_total[5m])) by (layer)", "legendFormat": "{{layer}}" }
+      ]
+    },
+    {
+      "id": 6,
+      "title": "Retrieval latency by layer (p95)",
+      "type": "timeseries",
+      "gridPos": { "x": 16, "y": 8, "w": 8, "h": 8 },
+      "datasource": { "type": "prometheus" },
+      "fieldConfig": { "defaults": { "unit": "s" }, "overrides": [] },
+      "targets": [
+        { "expr": "histogram_quantile(0.95, sum(rate(retrieval_latency_seconds_bucket[5m])) by (le, layer))", "legendFormat": "{{layer}}" }
+      ]
+    },
+    {
+      "id": 7,
+      "title": "Degraded-mode event rate",
+      "type": "timeseries",
+      "gridPos": { "x": 0, "y": 16, "w": 8, "h": 8 },
+      "datasource": { "type": "prometheus" },
+      "fieldConfig": { "defaults": { "unit": "reqps" }, "overrides": [] },
+      "targets": [
+        { "expr": "sum(rate(degraded_mode_total[5m])) by (component, reason)", "legendFormat": "{{component}} ({{reason}})" }
+      ]
+    },
+    {
+      "id": 8,
+      "title": "Live sampled faithfulness (rolling avg)",
+      "type": "timeseries",
+      "gridPos": { "x": 8, "y": 16, "w": 8, "h": 8 },
+      "datasource": { "type": "prometheus" },
+      "fieldConfig": {
+        "defaults": {
+          "min": 0,
+          "max": 1,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "red", "value": null },
+              { "color": "yellow", "value": 0.7 },
+              { "color": "green", "value": 0.8 }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "targets": [
+        { "expr": "sum(rate(faithfulness_score_sum[1h])) / sum(rate(faithfulness_score_count[1h]))", "legendFormat": "1h avg faithfulness" }
+      ],
+      "alert": {
+        "name": "Faithfulness below floor",
+        "message": "1h rolling average sampled faithfulness has dropped below 0.80.",
+        "frequency": "5m",
+        "for": "10m",
+        "noDataState": "no_data",
+        "conditions": [
+          {
+            "evaluator": { "type": "lt", "params": [0.8] },
+            "operator": { "type": "and" },
+            "query": { "params": ["A", "5m", "now"] },
+            "reducer": { "type": "avg" },
+            "type": "query"
+          }
+        ]
+      }
+    },
+    {
+      "id": 9,
+      "title": "Hallucination rate (1h)",
+      "type": "timeseries",
+      "gridPos": { "x": 16, "y": 16, "w": 8, "h": 8 },
+      "datasource": { "type": "prometheus" },
+      "fieldConfig": { "defaults": { "unit": "reqps" }, "overrides": [] },
+      "targets": [
+        { "expr": "rate(hallucination_flag_total[1h])", "legendFormat": "hallucination rate" }
+      ],
+      "alert": {
+        "name": "Hallucination rate above floor",
+        "message": "Sampled hallucination rate has exceeded the acceptable floor.",
+        "frequency": "5m",
+        "for": "10m",
+        "noDataState": "no_data",
+        "conditions": [
+          {
+            "evaluator": { "type": "gt", "params": [0.05] },
+            "operator": { "type": "and" },
+            "query": { "params": ["A", "5m", "now"] },
+            "reducer": { "type": "avg" },
+            "type": "query"
+          }
+        ]
+      }
+    }
+  ]
+}

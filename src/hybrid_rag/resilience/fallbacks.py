@@ -3,6 +3,7 @@ import functools
 from collections.abc import Awaitable, Callable
 from typing import Any, TypeVar
 
+from hybrid_rag.observability.metrics import degraded_mode_total
 from hybrid_rag.observability.tracing import get_langfuse_client
 
 T = TypeVar("T")
@@ -23,10 +24,11 @@ def new_degraded_tracker() -> list[str]:
     return tracker
 
 
-def mark_degraded(component: str) -> None:
+def mark_degraded(component: str, reason: str = "unknown") -> None:
     tracker = _degraded.get()
     if tracker is not None and component not in tracker:
         tracker.append(component)
+    degraded_mode_total.labels(component=component, reason=reason).inc()
 
 
 def with_fallback(component: str, default: T | Callable[[], T]) -> Callable:
@@ -56,7 +58,7 @@ def with_fallback(component: str, default: T | Callable[[], T]) -> Callable:
                         "reason": f"{type(exc).__name__}: {exc}",
                     }
                 )
-                mark_degraded(component)
+                mark_degraded(component, reason=type(exc).__name__)
                 return default() if callable(default) else default
 
         return wrapper

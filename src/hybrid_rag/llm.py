@@ -1,6 +1,13 @@
 import litellm
 
 from hybrid_rag.config import get_settings
+from hybrid_rag.observability.metrics import (
+    cost_usd_total,
+    llm_cache_read_tokens_total,
+    llm_cache_write_tokens_total,
+    llm_input_tokens_total,
+    llm_output_tokens_total,
+)
 from hybrid_rag.observability.tracing import get_langfuse_client
 
 
@@ -49,6 +56,7 @@ async def generate(system_prompt: str, user_message: str) -> str:
         answer = response.choices[0].message.content
         usage = response.get("usage") or {}
         fallback_used = response.model != settings.llm_model.split("/")[-1] and settings.llm_fallback_model.split("/")[-1] in (response.model or "")
+        cost = litellm.completion_cost(completion_response=response)
         generation.update(
             output=answer,
             metadata={"fallback_used": fallback_used},
@@ -58,6 +66,17 @@ async def generate(system_prompt: str, user_message: str) -> str:
                 "cache_read_input_tokens": usage.get("cache_read_input_tokens", 0),
                 "cache_creation_input_tokens": usage.get("cache_creation_input_tokens", 0),
             },
-            cost_details={"total": litellm.completion_cost(completion_response=response)},
+            cost_details={"total": cost},
         )
+
+        # Mirrored into Prometheus for live cost/token trend dashboards
+        # (Grafana) — the actual model used (response.model), which differs
+        # from settings.llm_model if the fallback was triggered.
+        model_label = response.model or settings.llm_model
+        llm_input_tokens_total.labels(model=model_label).inc(usage.get("prompt_tokens", 0))
+        llm_output_tokens_total.labels(model=model_label).inc(usage.get("completion_tokens", 0))
+        llm_cache_read_tokens_total.labels(model=model_label).inc(usage.get("cache_read_input_tokens", 0))
+        llm_cache_write_tokens_total.labels(model=model_label).inc(usage.get("cache_creation_input_tokens", 0))
+        cost_usd_total.labels(model=model_label).inc(cost)
+
         return answer

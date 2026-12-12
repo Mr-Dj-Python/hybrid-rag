@@ -1,5 +1,7 @@
 import re
 
+from hybrid_rag.observability.metrics import prompt_injection_flagged_total
+
 # Lightweight heuristic flagging, not a blocking filter and not an ML classifier —
 # not justified at this corpus scale. False positives on legitimate financial-document
 # text are more costly than a missed heuristic, so matches are logged, never blocked.
@@ -33,5 +35,12 @@ def build_prompt(question: str, contexts: list[str]) -> tuple[str, str, bool]:
     """Returns (system_prompt, user_message, injection_flagged)."""
     joined_context = "\n\n---\n\n".join(contexts) if contexts else "(no matching context retrieved)"
     user_message = f"<retrieved_context>\n{joined_context}\n</retrieved_context>\n\nQuestion: {question}"
-    injection_flagged = scan_for_injection(question) or any(scan_for_injection(c) for c in contexts)
-    return STATIC_SYSTEM_PROMPT, user_message, injection_flagged
+
+    query_flagged = scan_for_injection(question)
+    context_flagged = any(scan_for_injection(c) for c in contexts)
+    if query_flagged:
+        prompt_injection_flagged_total.labels(source="query").inc()
+    if context_flagged:
+        prompt_injection_flagged_total.labels(source="retrieved_chunk").inc()
+
+    return STATIC_SYSTEM_PROMPT, user_message, query_flagged or context_flagged

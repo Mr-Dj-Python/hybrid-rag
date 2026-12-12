@@ -8,6 +8,7 @@ from hybrid_rag.caching.kv_cache import get_redis_client
 from hybrid_rag.config import get_settings
 from hybrid_rag.ingestion.pipeline import get_qdrant_client
 from hybrid_rag.llm import embed
+from hybrid_rag.observability.metrics import cache_hit_total
 from hybrid_rag.observability.tracing import observe
 
 CACHE_COLLECTION_NAME = "query_cache"
@@ -85,6 +86,7 @@ async def get_cached_answer(query: str, allowed_scopes: list[str]) -> dict | Non
 
     await redis_client.hincrby(cachemeta_key(hit.id), "hit_count", 1)
     await redis_client.expire(cachemeta_key(hit.id), settings.cache_ttl_seconds)
+    cache_hit_total.labels(layer="semantic").inc()
     return {"answer": hit.payload["answer"], "sources": hit.payload["sources"]}
 
 

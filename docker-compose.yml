@@ -49,7 +49,54 @@ services:
       timeout: 5s
       retries: 5
 
+  prometheus:
+    image: prom/prometheus:latest
+    restart: unless-stopped
+    # Scrapes the app on the host (uv run uvicorn, not yet containerized —
+    # see monitoring/prometheus.yml). host-gateway is a no-op on Docker
+    # Desktop (which already provides host.docker.internal natively) but is
+    # required for the same config to work on Linux (e.g. M6's CI runners).
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    ports:
+      # Remapped — a Homebrew-installed Prometheus is already running locally
+      # on 9090 (confirmed via `lsof`); 9091 avoids any ambiguity with it.
+      - 127.0.0.1:9091:9090
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:9090/-/healthy"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  grafana:
+    image: grafana/grafana:latest
+    restart: unless-stopped
+    depends_on:
+      - prometheus
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - grafana_data:/var/lib/grafana
+    ports:
+      # Remapped — the pre-existing local Grafana already holds 3000, and
+      # Langfuse's web UI already took 3001 (docker-compose.langfuse.yml).
+      - 127.0.0.1:3002:3000
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:3000/api/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
 volumes:
   qdrant_data:
   neo4j_data:
   cache_redis_data:
+  prometheus_data:
+  grafana_data:

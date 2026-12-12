@@ -1,4 +1,7 @@
+import time
+
 from hybrid_rag.graph.store import get_neo4j_driver
+from hybrid_rag.observability.metrics import retrieval_latency_seconds
 from hybrid_rag.observability.tracing import observe
 from hybrid_rag.resilience.fallbacks import with_fallback
 
@@ -60,26 +63,30 @@ def _facts_to_context(record: dict) -> str:
 @observe(name="retrieval.graph")
 @with_fallback(component="graph", default=list)
 async def search(question: str, allowed_scopes: list[str], top_k: int = 5) -> list[dict]:
-    companies = await _known_companies(allowed_scopes)
-    matched = _match_company(question, companies)
-    if matched is None:
-        return []
+    started = time.perf_counter()
+    try:
+        companies = await _known_companies(allowed_scopes)
+        matched = _match_company(question, companies)
+        if matched is None:
+            return []
 
-    record = await _traverse(matched["ticker"], allowed_scopes)
-    if record is None:
-        return []
+        record = await _traverse(matched["ticker"], allowed_scopes)
+        if record is None:
+            return []
 
-    content = _facts_to_context(record)
-    if not content:
-        return []
+        content = _facts_to_context(record)
+        if not content:
+            return []
 
-    return [
-        {
-            "chunk_id": f"{matched['ticker']}-graph",
-            "doc_id": matched["ticker"],
-            "section": "graph",
-            "fiscal_year": None,
-            "content": content,
-            "score": 1.0,
-        }
-    ][:top_k]
+        return [
+            {
+                "chunk_id": f"{matched['ticker']}-graph",
+                "doc_id": matched["ticker"],
+                "section": "graph",
+                "fiscal_year": None,
+                "content": content,
+                "score": 1.0,
+            }
+        ][:top_k]
+    finally:
+        retrieval_latency_seconds.labels(layer="graph").observe(time.perf_counter() - started)

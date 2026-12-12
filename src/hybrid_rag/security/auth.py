@@ -5,6 +5,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel
 
 from hybrid_rag.config import get_settings
+from hybrid_rag.observability.metrics import auth_failure_total
 
 bearer_scheme = HTTPBearer(auto_error=False)
 
@@ -19,9 +20,11 @@ def get_auth_context(
     credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
 ) -> AuthContext:
     settings = get_settings()
-    if not settings.api_key or credentials is None or not secrets.compare_digest(
-        credentials.credentials, settings.api_key
-    ):
+    if credentials is None:
+        auth_failure_total.labels(reason="missing_key").inc()
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or missing API key")
+    if not settings.api_key or not secrets.compare_digest(credentials.credentials, settings.api_key):
+        auth_failure_total.labels(reason="invalid_key").inc()
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or missing API key")
     # Single shared key in v1 — every authenticated caller gets the "public" scope.
     # Extend to per-key scopes here if/when real multi-tenant access arrives.

@@ -1,10 +1,12 @@
 import asyncio
+import time
 from functools import lru_cache
 
 from fastembed import SparseTextEmbedding
 from qdrant_client.models import FieldCondition, Filter, MatchAny, SparseVector
 
 from hybrid_rag.ingestion.pipeline import COLLECTION_NAME, get_qdrant_client
+from hybrid_rag.observability.metrics import retrieval_latency_seconds
 from hybrid_rag.observability.tracing import observe
 
 SPARSE_MODEL_NAME = "Qdrant/bm25"
@@ -37,6 +39,7 @@ async def embed_query(text: str) -> SparseVector:
 @observe(name="retrieval.sparse")
 async def search(query_text: str, allowed_scopes: list[str], top_k: int = 5) -> list[dict]:
     client = get_qdrant_client()
+    started = time.perf_counter()
     sparse_vector = await embed_query(query_text)
     results = await client.query_points(
         collection_name=COLLECTION_NAME,
@@ -47,6 +50,7 @@ async def search(query_text: str, allowed_scopes: list[str], top_k: int = 5) -> 
             must=[FieldCondition(key="access_scope", match=MatchAny(any=allowed_scopes))]
         ),
     )
+    retrieval_latency_seconds.labels(layer="sparse").observe(time.perf_counter() - started)
     return [
         {
             "chunk_id": point.payload["chunk_id"],
