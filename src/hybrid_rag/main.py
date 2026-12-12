@@ -30,7 +30,7 @@ async def query(
     with start_root_span("query", metadata={"session_id": session_id, "endpoint": "/query"}) as root_span:
         trace_id = get_langfuse_client().get_current_trace_id()
 
-        cached = await get_cached_answer(request.question)
+        cached = await get_cached_answer(request.question, auth.allowed_scopes)
         if cached is not None:
             root_span.update(output=cached["answer"], metadata={"cache_hit": True})
             return QueryResponse(
@@ -60,11 +60,13 @@ async def query(
             }
             for candidate in candidates
         ]
-        # Only cache answers built from a healthy retrieval — a degraded-mode
-        # answer (e.g. graph down) shouldn't be memoized as if it were complete.
-        if not degraded_mode:
+        # Only cache answers built from a healthy, untampered-with retrieval:
+        # a degraded-mode answer (e.g. graph down) shouldn't be memoized as if
+        # complete, and a flagged-injection answer must never be persisted to
+        # a shared cache where it could be served back to other callers.
+        if not degraded_mode and not injection_flagged:
             doc_versions = await current_versions({source["doc_id"] for source in sources})
-            await store_answer(request.question, answer, sources, doc_versions)
+            await store_answer(request.question, answer, sources, doc_versions, auth.allowed_scopes)
 
     return QueryResponse(
         answer=answer,
