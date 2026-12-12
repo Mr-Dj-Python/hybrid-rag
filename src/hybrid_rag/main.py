@@ -1,0 +1,53 @@
+import uuid
+
+from fastapi import Depends, FastAPI
+
+from hybrid_rag.ingestion.pipeline import run_ingestion
+from hybrid_rag.llm import generate
+from hybrid_rag.models import IngestResponse, QueryRequest, QueryResponse, SourceChunk
+from hybrid_rag.observability.tracing import get_langfuse_client, start_root_span
+from hybrid_rag.retrieval.retriever import retrieve
+from hybrid_rag.security.auth import AuthContext, get_auth_context
+from hybrid_rag.security.prompt_guard import build_prompt
+
+app = FastAPI(title="Hybrid RAG")
+
+
+@app.post("/ingest", response_model=IngestResponse)
+async def ingest(auth: AuthContext = Depends(get_auth_context)) -> IngestResponse:
+    result = await run_ingestion()
+    return IngestResponse(**result)
+
+
+@app.post("/query", response_model=QueryResponse)
+async def query(
+    request: QueryRequest,
+    auth: AuthContext = Depends(get_auth_context),
+) -> QueryResponse:
+    session_id = request.session_id or str(uuid.uuid4())
+
+    with start_root_span("query", metadata={"session_id": session_id, "endpoint": "/query"}) as root_span:
+        trace_id = get_langfuse_client().get_current_trace_id()
+
+        candidates = await retrieve(request.question, auth.allowed_scopes)
+        contexts = [candidate["content"] for candidate in candidates]
+        system_prompt, user_message, injection_flagged = build_prompt(request.question, contexts)
+        answer = await generate(system_prompt, user_message)
+
+        root_span.update(output=answer, metadata={"injection_flagged": injection_flagged})
+
+    return QueryResponse(
+        answer=answer,
+        sources=[
+            SourceChunk(
+                doc_id=candidate["doc_id"],
+                chunk_id=candidate["chunk_id"],
+                section=candidate["section"],
+                fiscal_year=candidate["fiscal_year"],
+            )
+            for candidate in candidates
+        ],
+        cache_hit=False,
+        degraded_mode=[],
+        trace_id=trace_id,
+    )
