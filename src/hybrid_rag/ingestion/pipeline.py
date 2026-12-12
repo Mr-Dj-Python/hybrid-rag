@@ -5,11 +5,14 @@ from pathlib import Path
 from qdrant_client import AsyncQdrantClient
 from qdrant_client.models import Distance, PointStruct, SparseVectorParams, VectorParams
 
+from hybrid_rag.caching.keys import DOC_VERSIONS_KEY
+from hybrid_rag.caching.kv_cache import get_cached_embeddings, get_redis_client, invalidate_doc, store_embeddings
 from hybrid_rag.config import get_settings
 from hybrid_rag.graph.extract import extract_entities
 from hybrid_rag.graph.store import upsert_company_graph
 from hybrid_rag.ingestion.chunk import chunk_document
 from hybrid_rag.ingestion.parse import parse_pdf
+from hybrid_rag.ingestion.versioning import compute_doc_version
 from hybrid_rag.llm import embed
 from hybrid_rag.observability.tracing import observe
 
@@ -60,6 +63,7 @@ async def run_ingestion() -> dict:
 
     client = get_qdrant_client()
     await _ensure_collection(client)
+    redis_client = get_redis_client()
 
     pdf_paths = sorted(DATA_DIR.glob("*.pdf"))
     total_chunks = 0
@@ -67,11 +71,25 @@ async def run_ingestion() -> dict:
 
     for path in pdf_paths:
         doc = parse_pdf(path)
-        chunks = chunk_document(doc)
+        version = compute_doc_version(path)
+
+        previous_version = await redis_client.hget(DOC_VERSIONS_KEY, doc.doc_id)
+        if previous_version is not None and int(previous_version) != version:
+            # Content changed since last ingest — actively evict this doc's
+            # cached chunk embeddings so they get re-embedded fresh below,
+            # rather than silently reusing stale (now-wrong) vectors.
+            await invalidate_doc(doc.doc_id)
+
+        chunks = chunk_document(doc, source_doc_version=version)
         points = []
         for chunk in chunks:
-            dense_vector = await embed(chunk.content)
-            sparse_vector = await embed_sparse(chunk.content)
+            cached = await get_cached_embeddings(chunk.doc_id, chunk.chunk_id, version)
+            if cached is not None:
+                dense_vector, sparse_vector = cached
+            else:
+                dense_vector = await embed(chunk.content)
+                sparse_vector = await embed_sparse(chunk.content)
+                await store_embeddings(chunk.doc_id, chunk.chunk_id, version, dense_vector, sparse_vector)
             points.append(
                 PointStruct(
                     id=_point_id(chunk.chunk_id),
@@ -90,7 +108,8 @@ async def run_ingestion() -> dict:
             )
         await client.upsert(collection_name=COLLECTION_NAME, points=points)
         total_chunks += len(points)
-        versions[doc.doc_id] = chunks[0].source_doc_version
+        versions[doc.doc_id] = version
+        await redis_client.hset(DOC_VERSIONS_KEY, doc.doc_id, version)
 
         entities = await extract_entities(doc.overview_text)
         await upsert_company_graph(
@@ -99,7 +118,7 @@ async def run_ingestion() -> dict:
             ceo_name=entities["ceo_name"],
             cfo_name=entities["cfo_name"],
             subsidiaries=entities["subsidiaries"],
-            source_doc_version=chunks[0].source_doc_version,
+            source_doc_version=version,
             access_scope=chunks[0].access_scope,
         )
 

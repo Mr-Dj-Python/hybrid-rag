@@ -2,6 +2,7 @@ import uuid
 
 from fastapi import Depends, FastAPI
 
+from hybrid_rag.caching.semantic_cache import current_versions, get_cached_answer, store_answer
 from hybrid_rag.ingestion.pipeline import run_ingestion
 from hybrid_rag.llm import generate
 from hybrid_rag.models import IngestResponse, QueryRequest, QueryResponse, SourceChunk
@@ -29,6 +30,17 @@ async def query(
     with start_root_span("query", metadata={"session_id": session_id, "endpoint": "/query"}) as root_span:
         trace_id = get_langfuse_client().get_current_trace_id()
 
+        cached = await get_cached_answer(request.question)
+        if cached is not None:
+            root_span.update(output=cached["answer"], metadata={"cache_hit": True})
+            return QueryResponse(
+                answer=cached["answer"],
+                sources=[SourceChunk(**source) for source in cached["sources"]],
+                cache_hit=True,
+                degraded_mode=[],
+                trace_id=trace_id,
+            )
+
         candidates, degraded_mode = await retrieve(request.question, auth.allowed_scopes)
         contexts = [candidate["content"] for candidate in candidates]
         system_prompt, user_message, injection_flagged = build_prompt(request.question, contexts)
@@ -36,20 +48,27 @@ async def query(
 
         root_span.update(
             output=answer,
-            metadata={"injection_flagged": injection_flagged, "degraded_mode": degraded_mode},
+            metadata={"injection_flagged": injection_flagged, "degraded_mode": degraded_mode, "cache_hit": False},
         )
+
+        sources = [
+            {
+                "doc_id": candidate["doc_id"],
+                "chunk_id": candidate["chunk_id"],
+                "section": candidate["section"],
+                "fiscal_year": candidate["fiscal_year"],
+            }
+            for candidate in candidates
+        ]
+        # Only cache answers built from a healthy retrieval — a degraded-mode
+        # answer (e.g. graph down) shouldn't be memoized as if it were complete.
+        if not degraded_mode:
+            doc_versions = await current_versions({source["doc_id"] for source in sources})
+            await store_answer(request.question, answer, sources, doc_versions)
 
     return QueryResponse(
         answer=answer,
-        sources=[
-            SourceChunk(
-                doc_id=candidate["doc_id"],
-                chunk_id=candidate["chunk_id"],
-                section=candidate["section"],
-                fiscal_year=candidate["fiscal_year"],
-            )
-            for candidate in candidates
-        ],
+        sources=[SourceChunk(**source) for source in sources],
         cache_hit=False,
         degraded_mode=degraded_mode,
         trace_id=trace_id,

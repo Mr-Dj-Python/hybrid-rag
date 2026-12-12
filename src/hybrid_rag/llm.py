@@ -18,7 +18,17 @@ async def generate(system_prompt: str, user_message: str) -> str:
     settings = get_settings()
     client = get_langfuse_client()
     messages = [
-        {"role": "system", "content": system_prompt},
+        # cache_control marks this block as the cacheable prefix (Anthropic
+        # prompt caching). system_prompt is the fixed instruction block
+        # (security/prompt_guard.py) — stable byte-for-byte across every
+        # request. Below Anthropic's ~1024-token minimum cacheable prefix,
+        # this silently doesn't cache (no error, just cache_creation=0) —
+        # harmless now, and ready to start paying off if the instructions
+        # block grows (few-shot examples, tool defs, etc.).
+        {
+            "role": "system",
+            "content": [{"type": "text", "text": system_prompt, "cache_control": {"type": "ephemeral"}}],
+        },
         {"role": "user", "content": user_message},
     ]
     with client.start_as_current_observation(
@@ -45,6 +55,8 @@ async def generate(system_prompt: str, user_message: str) -> str:
             usage_details={
                 "input": usage.get("prompt_tokens", 0),
                 "output": usage.get("completion_tokens", 0),
+                "cache_read_input_tokens": usage.get("cache_read_input_tokens", 0),
+                "cache_creation_input_tokens": usage.get("cache_creation_input_tokens", 0),
             },
             cost_details={"total": litellm.completion_cost(completion_response=response)},
         )
