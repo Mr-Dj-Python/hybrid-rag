@@ -6,6 +6,8 @@ from qdrant_client import AsyncQdrantClient
 from qdrant_client.models import Distance, PointStruct, SparseVectorParams, VectorParams
 
 from hybrid_rag.config import get_settings
+from hybrid_rag.graph.extract import extract_entities
+from hybrid_rag.graph.store import upsert_company_graph
 from hybrid_rag.ingestion.chunk import chunk_document
 from hybrid_rag.ingestion.parse import parse_pdf
 from hybrid_rag.llm import embed
@@ -89,6 +91,17 @@ async def run_ingestion() -> dict:
         await client.upsert(collection_name=COLLECTION_NAME, points=points)
         total_chunks += len(points)
         versions[doc.doc_id] = chunks[0].source_doc_version
+
+        entities = await extract_entities(doc.overview_text)
+        await upsert_company_graph(
+            doc_id=doc.doc_id,
+            company=doc.company,
+            ceo_name=entities["ceo_name"],
+            cfo_name=entities["cfo_name"],
+            subsidiaries=entities["subsidiaries"],
+            source_doc_version=chunks[0].source_doc_version,
+            access_scope=chunks[0].access_scope,
+        )
 
     return {
         "documents_ingested": len(pdf_paths),

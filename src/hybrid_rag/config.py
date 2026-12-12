@@ -9,6 +9,7 @@ class Settings(BaseSettings):
     anthropic_api_key: str = ""
     openai_api_key: str = ""
     llm_model: str = "anthropic/claude-sonnet-5"
+    llm_fallback_model: str = "openai/gpt-4o-mini"
     embedding_model: str = "openai/text-embedding-3-small"
     reranker_model: str = "cross-encoder/ms-marco-MiniLM-L-6-v2"
 

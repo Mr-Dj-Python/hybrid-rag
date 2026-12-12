@@ -29,12 +29,15 @@ async def query(
     with start_root_span("query", metadata={"session_id": session_id, "endpoint": "/query"}) as root_span:
         trace_id = get_langfuse_client().get_current_trace_id()
 
-        candidates = await retrieve(request.question, auth.allowed_scopes)
+        candidates, degraded_mode = await retrieve(request.question, auth.allowed_scopes)
         contexts = [candidate["content"] for candidate in candidates]
         system_prompt, user_message, injection_flagged = build_prompt(request.question, contexts)
         answer = await generate(system_prompt, user_message)
 
-        root_span.update(output=answer, metadata={"injection_flagged": injection_flagged})
+        root_span.update(
+            output=answer,
+            metadata={"injection_flagged": injection_flagged, "degraded_mode": degraded_mode},
+        )
 
     return QueryResponse(
         answer=answer,
@@ -48,6 +51,6 @@ async def query(
             for candidate in candidates
         ],
         cache_hit=False,
-        degraded_mode=[],
+        degraded_mode=degraded_mode,
         trace_id=trace_id,
     )

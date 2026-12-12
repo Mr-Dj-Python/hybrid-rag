@@ -31,11 +31,17 @@ async def generate(system_prompt: str, user_message: str) -> str:
             model=settings.llm_model,
             messages=messages,
             api_key=settings.anthropic_api_key,
+            # Native LiteLLM fallback, not custom retry code — if the primary
+            # provider errors, this one secondary model/key pair is tried before
+            # giving up.
+            fallbacks=[{"model": settings.llm_fallback_model, "api_key": settings.openai_api_key}],
         )
         answer = response.choices[0].message.content
         usage = response.get("usage") or {}
+        fallback_used = response.model != settings.llm_model.split("/")[-1] and settings.llm_fallback_model.split("/")[-1] in (response.model or "")
         generation.update(
             output=answer,
+            metadata={"fallback_used": fallback_used},
             usage_details={
                 "input": usage.get("prompt_tokens", 0),
                 "output": usage.get("completion_tokens", 0),

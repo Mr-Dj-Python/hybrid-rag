@@ -5,6 +5,7 @@ from sentence_transformers import CrossEncoder
 
 from hybrid_rag.config import get_settings
 from hybrid_rag.observability.tracing import observe
+from hybrid_rag.resilience.fallbacks import mark_degraded
 
 RRF_K = 60  # standard Reciprocal Rank Fusion damping constant
 
@@ -40,9 +41,10 @@ async def fuse(
     question: str,
     dense_results: list[dict],
     sparse_results: list[dict],
+    graph_results: list[dict] | None = None,
     top_k: int = 5,
 ) -> list[dict]:
-    merged = _reciprocal_rank_fusion(dense_results, sparse_results)
+    merged = _reciprocal_rank_fusion(dense_results, sparse_results, graph_results or [])
     if not merged:
         return []
     try:
@@ -52,4 +54,5 @@ async def fuse(
     except Exception:
         # Reranker failed to load/score — degrade to RRF order rather than
         # failing the request outright (degraded relevance beats a 500).
+        mark_degraded("reranker")
         return merged[:top_k]
